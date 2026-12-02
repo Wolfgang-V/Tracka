@@ -18,6 +18,7 @@ const DiscoverScreen = lazy(() => import('./screens/DiscoverScreen'))
 const ReferFriendScreen = lazy(() => import('./screens/ReferFriendScreen'))
 const ProfileDetailsScreen = lazy(() => import('./screens/ProfileDetailsScreen'))
 const RewardsScreen = lazy(() => import('./screens/RewardsScreen'))
+const SkinDiaryScreen = lazy(() => import('./screens/SkinDiaryScreen'))
 const WrappedScreen = lazy(() => import('./screens/WrappedScreen'))
 const ChallengeSunscreenScreen = lazy(() => import('./screens/ChallengeSunscreenScreen'))
 import { WRAPPED_YEAR, wrappedAvailable, rememberWrappedPreview } from './lib/core/wrapped'
@@ -642,14 +643,9 @@ setRoutineHistory(groupedRoutines)
   const [monthlyReportLoading, setMonthlyReportLoading] = useState(false)
   const [reportMonthOffset, setReportMonthOffset] = useState(0)
   // Diary photos, logs and history live in the shared data cache (src/data/diary).
-  const { progressPhotos, setProgressPhotos, photoUrls, loadProgressPhotos } = useProgressPhotos(user?.id)
+  const { progressPhotos, photoUrls, loadProgressPhotos } = useProgressPhotos(user?.id)
   const [photoUploading, setPhotoUploading] = useState(false)
   const [photoError, setPhotoError] = useState(null)
-  const [pendingPhoto, setPendingPhoto] = useState(null)
-  const [comparePhotos, setComparePhotos] = useState([])
-  const [viewingPhoto, setViewingPhoto] = useState(null)
-  const [viewingPhotoNote, setViewingPhotoNote] = useState('')
-  const diaryTouchStartRef = useRef(null)
 
   useEffect(() => {
     // These three only need a user id, not a fresh session lookup — each
@@ -1172,7 +1168,7 @@ const deleteProgressPhoto = async (photo) => {
   if (storageError) {
     console.error('PHOTO DELETE STORAGE ERROR:', storageError)
     setPhotoError("Couldn't delete that photo. Try again.")
-    return
+    return false
   }
 
   const { error: rowError } = await supabase.from('progress_photos').delete().eq('id', photo.id)
@@ -1183,30 +1179,14 @@ const deleteProgressPhoto = async (photo) => {
     // not a leaked file. Surface it so it isn't silently lost either way.
     console.error('PHOTO DELETE ROW ERROR:', rowError)
     setPhotoError("Deleted the photo but couldn't remove its record. Try again.")
-    return
-  }
-
-  setViewingPhoto(null)
-  setComparePhotos((ids) => ids.filter((id) => id !== photo.id))
-  await loadProgressPhotos()
-}
-
-const saveProgressPhotoNote = async (photo, note) => {
-  const { error } = await supabase.from('progress_photos').update({ note }).eq('id', photo.id)
-
-  if (error) {
-    console.error('PHOTO NOTE ERROR:', error)
-    notify("That note didn't save. Try again.")
     return false
   }
 
-  setProgressPhotos((photos) => photos.map((p) => (p.id === photo.id ? { ...p, note } : p)))
-  setViewingPhotoNote(note)
-  notify('Diary entry saved.', 'success')
+  await loadProgressPhotos()
   return true
 }
 
-// Saves a diary note on the selected date when an entry has no photo.
+// Saves (or, with an empty note, clears) the diary note for a date.
 const saveNoteForDate = async (date, note) => {
   if (!user) {
     notify('Please log in again.')
@@ -1291,6 +1271,7 @@ const shareStreak = async (streak, steps, routineLabel = 'Night Routine') => {
       products: steps.map((step) => ({
         name: step.name,
         category: step.category,
+        brand: step.brand,
       })),
       isNight,
     })
@@ -6043,7 +6024,7 @@ if (screen === 'today') {
         <button
           type="button"
           onClick={() => setScreen('wrapped')}
-          className="mt-8 flex w-full items-center gap-4 rounded-3xl p-5 text-left text-white"
+          className="mt-4 flex w-full items-center gap-4 rounded-3xl p-5 text-left text-white"
           style={{ background: 'linear-gradient(135deg, #0B1E5B 0%, #1B3FD0 55%, #2C6BFF 100%)' }}
         >
           <span className="text-[34px] leading-none">✨</span>
@@ -6888,390 +6869,21 @@ if (screen === 'skinTrends') {
   )
 }
 if (screen === 'progressPhotos') {
-  const toggleCompare = (id) => {
-    setComparePhotos((ids) => {
-      if (ids.includes(id)) return ids.filter((x) => x !== id)
-      if (ids.length >= 2) return [ids[1], id]
-      return [...ids, id]
-    })
-  }
-
-  const comparing = [...comparePhotos]
-    .map((id) => progressPhotos.find((p) => p.id === id))
-    .filter(Boolean)
-    .sort((a, b) => a.local_date.localeCompare(b.local_date))
-
-  // One combined, date-sorted timeline — a day can have a photo, a diary
-  // note, or both. Keyed by date so a day with both merges into one entry
-  // instead of showing twice.
-  const journeyByDate = new Map()
-
-  for (const photo of progressPhotos) {
-    journeyByDate.set(photo.local_date, { ...photo, local_date: photo.local_date, hasPhoto: true })
-  }
-
-  for (const log of skinLogs) {
-    if (!log.note?.trim()) continue
-    const existing = journeyByDate.get(log.local_date)
-    if (existing) {
-      existing.diaryNote = log.note
-    } else {
-      journeyByDate.set(log.local_date, {
-        local_date: log.local_date,
-        hasPhoto: false,
-        diaryNote: log.note,
-      })
-    }
-  }
-
-  const journeyEntries = [...journeyByDate.values()].sort((a, b) =>
-    b.local_date.localeCompare(a.local_date)
-  )
-  const viewingEntryIndex = journeyEntries.findIndex((entry) => entry.local_date === viewingPhoto?.local_date)
-  const openJourneyEntry = (entry) => {
-    setPhotoError(null)
-    setViewingPhoto(entry)
-    setViewingPhotoNote(entry.hasPhoto ? entry.note || entry.diaryNote || '' : entry.diaryNote || '')
-  }
-  const moveJourneyEntry = (offset) => {
-    const entry = journeyEntries[viewingEntryIndex + offset]
-    if (entry) openJourneyEntry(entry)
-  }
-
   return (
-    <main className={`min-h-screen ${t.page} transition-colors duration-500`}>
-      <div className="mx-auto flex min-h-screen w-full max-w-md flex-col px-6 pb-6 pt-7">
-
-        <button
-          onClick={() => setScreen('today')}
-          className={`-ml-2 flex items-center gap-1 py-2 text-[15px] ${t.muted}`}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
-            stroke="currentColor" strokeWidth="1.8"
-            strokeLinecap="round" strokeLinejoin="round">
-            <path d="M15 5l-7 7 7 7" />
-          </svg>
-          Today
-        </button>
-
-        <div className="mt-5">
-          <h1 className="font-display text-[36px] font-light leading-[1.05] tracking-tight">
-            Skin diary
-          </h1>
-
-          <p className={`mt-3 text-[15px] leading-relaxed ${t.muted}`}>
-            Document your skin journey and see your progress over time.
-          </p>
-        </div>
-
-        <div className="mt-6 grid grid-cols-2 gap-3">
-          <label className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border py-8 text-[13px] font-semibold ${t.hair} ${t.muted}`}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M4 8a2 2 0 0 1 2-2h1.2l.8-1.6A1 1 0 0 1 8.9 4h6.2a1 1 0 0 1 .9.6L16.8 6H18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z" />
-              <circle cx="12" cy="13" r="3.5" />
-            </svg>
-            Take selfie
-            <input
-              type="file"
-              accept="image/*"
-              capture="user"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0]
-                if (!file) return
-                setPendingPhoto({ file, previewUrl: URL.createObjectURL(file), date: localDateString(), note: '' })
-                e.target.value = ''
-              }}
-            />
-          </label>
-
-          <label className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border py-8 text-[13px] font-semibold ${t.hair} ${t.muted}`}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="4" width="18" height="16" rx="2" />
-              <path d="M3 16l4.5-4.5a2 2 0 0 1 2.8 0L15 16M14 15l1.5-1.5a2 2 0 0 1 2.8 0L21 16" />
-              <circle cx="8" cy="9" r="1.4" />
-            </svg>
-            Upload from library
-            <input
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0]
-                if (!file) return
-                setPendingPhoto({ file, previewUrl: URL.createObjectURL(file), date: localDateString(), note: '' })
-                e.target.value = ''
-              }}
-            />
-          </label>
-        </div>
-
-        {pendingPhoto && (
-          <div className={`mt-6 rounded-3xl ${t.surface} p-4`}>
-            <img src={pendingPhoto.previewUrl} alt="" className="aspect-square w-full rounded-xl object-cover" />
-
-            <label className={`mt-3 block text-[13px] font-semibold`}>
-              Date this photo was taken
-            </label>
-            <input
-              type="date"
-              value={pendingPhoto.date}
-              max={localDateString()}
-              onChange={(e) => setPendingPhoto((p) => ({ ...p, date: e.target.value }))}
-              className={`mt-1.5 w-full rounded-xl border px-3 py-2.5 text-[14px] ${t.hair}`}
-            />
-
-            <label className="mt-4 block text-[13px] font-semibold">Add notes</label>
-            <textarea
-              value={pendingPhoto.note}
-              onChange={(event) => setPendingPhoto((photo) => ({ ...photo, note: event.target.value }))}
-              placeholder="How are you feeling today?"
-              rows={3}
-              className={`mt-1.5 w-full rounded-xl border ${t.hair} p-3 text-[14px] outline-none`}
-            />
-
-            <div className="mt-3 flex gap-2">
-              <button
-                onClick={() => {
-                  URL.revokeObjectURL(pendingPhoto.previewUrl)
-                  setPendingPhoto(null)
-                }}
-                className={`flex-1 rounded-2xl border py-3 text-[14px] font-semibold ${t.hair} ${t.muted}`}
-              >
-                Cancel
-              </button>
-              <button
-                disabled={photoUploading}
-                onClick={async () => {
-                  const saved = await uploadProgressPhoto(pendingPhoto.file, pendingPhoto.date, pendingPhoto.note)
-                  if (saved) {
-                    URL.revokeObjectURL(pendingPhoto.previewUrl)
-                    setPendingPhoto(null)
-                  }
-                }}
-                className={`flex-1 rounded-2xl py-3 text-[14px] font-bold ${t.btn} disabled:opacity-60`}
-              >
-                {photoUploading ? 'Saving…' : 'Save photo'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {photoUploading && (
-          <p className={`mt-3 text-[13px] ${t.muted}`}>Uploading...</p>
-        )}
-
-        {photoError && (
-          <p className={`mt-3 text-[13px] ${t.danger}`}>{photoError}</p>
-        )}
-
-        {comparing.length === 2 && (
-          <div className={`mt-6 rounded-3xl ${t.surface} p-4`}>
-            <div className="flex items-center justify-between">
-              <h2 className="text-[15px] font-semibold">Compare</h2>
-              <button onClick={() => setComparePhotos([])} className={`text-[13px] ${t.muted}`}>
-                Clear
-              </button>
-            </div>
-
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              {comparing.map((photo) => (
-                <div key={photo.id}>
-                  {photoUrls[photo.path] && (
-                    <img src={photoUrls[photo.path]} alt="" className="aspect-square w-full rounded-xl object-cover" />
-                  )}
-                  <p className={`mt-1.5 text-center text-[12px] ${t.faint}`}>
-                    {new Date(photo.local_date + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="mt-6">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-semibold">Your journey</h2>
-            {progressPhotos.length > 0 && (
-                <p className={`text-[12px] ${t.faint}`}>Tap an entry to open it</p>
-            )}
-          </div>
-
-          {journeyEntries.length === 0 ? (
-            <p className={`mt-3 text-[13px] leading-relaxed ${t.muted}`}>
-              No entries yet. Take a selfie or upload a photo to start your skin diary.
-            </p>
-          ) : (
-            <div className="mt-3 flex flex-col gap-2.5">
-              {journeyEntries.map((entry) => (
-                <button
-                  key={entry.local_date}
-                  onClick={() => openJourneyEntry(entry)}
-                  className={`flex w-full items-start gap-3 rounded-2xl border ${t.hair} p-3 text-left`}
-                >
-                  <div className="relative shrink-0">
-                    {entry.hasPhoto ? (
-                      <div className={`h-14 w-14 overflow-hidden rounded-xl ${t.chip}`}>
-                        {photoUrls[entry.path] && (
-                          <img src={photoUrls[entry.path]} alt="" className="h-full w-full object-cover" />
-                        )}
-                      </div>
-                    ) : (
-                      <div className={`flex h-14 w-14 items-center justify-center rounded-xl ${t.chip}`}>
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
-                          stroke="currentColor" strokeWidth="1.8"
-                          strokeLinecap="round" strokeLinejoin="round" className={t.mark}>
-                          <path d="M4 6h16M4 12h10M4 18h7" />
-                        </svg>
-                      </div>
-                    )}
-
-                    {entry.hasPhoto && (
-                      <span
-                        role="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          toggleCompare(entry.id)
-                        }}
-                        className={`absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
-                          comparePhotos.includes(entry.id) ? t.nodeDone : 'bg-black/30 text-white'
-                        }`}
-                      >
-                        {comparePhotos.includes(entry.id) ? comparePhotos.indexOf(entry.id) + 1 : ''}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <p className={`text-[12px] font-semibold ${t.faint}`}>
-                      {new Date(entry.local_date + 'T00:00:00').toLocaleDateString('en-GB', {
-                        weekday: 'short', day: 'numeric', month: 'short',
-                      })}
-                    </p>
-                    {(entry.diaryNote || entry.note) && (
-                      <p className="mt-0.5 truncate text-[13px] leading-snug">
-                        {entry.diaryNote || entry.note}
-                      </p>
-                    )}
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {viewingPhoto && (
-          <div
-            className="fixed inset-0 z-20 flex flex-col overflow-y-auto bg-black/90 px-6 py-8"
-            onTouchStart={(event) => {
-              const touch = event.touches[0]
-              diaryTouchStartRef.current = { x: touch.clientX, y: touch.clientY }
-            }}
-            onTouchEnd={(event) => {
-              const start = diaryTouchStartRef.current
-              const touch = event.changedTouches[0]
-              diaryTouchStartRef.current = null
-              if (!start || Math.abs(touch.clientX - start.x) < 60 || Math.abs(touch.clientY - start.y) > Math.abs(touch.clientX - start.x)) return
-              moveJourneyEntry(touch.clientX < start.x ? 1 : -1)
-            }}
-          >
-            <button
-              onClick={() => setViewingPhoto(null)}
-              className="self-end rounded-full bg-white/10 px-4 py-2 text-[14px] font-semibold text-white"
-            >
-              Close
-            </button>
-
-            <div className="relative mt-4 flex min-h-[45vh] items-center justify-center">
-              {viewingPhoto.hasPhoto && photoUrls[viewingPhoto.path] ? (
-                <img src={photoUrls[viewingPhoto.path]} alt="Skin diary entry" className="max-h-[60vh] w-full object-contain" />
-              ) : (
-                <p className="text-[14px] text-white/70">Diary note</p>
-              )}
-              <button
-                type="button"
-                aria-label="Newer diary entry"
-                disabled={viewingEntryIndex <= 0}
-                onClick={() => moveJourneyEntry(-1)}
-                className="absolute left-0 flex h-10 w-10 items-center justify-center rounded-full bg-black/45 text-white disabled:opacity-30"
-              >
-                ‹
-              </button>
-              <button
-                type="button"
-                aria-label="Older diary entry"
-                disabled={viewingEntryIndex < 0 || viewingEntryIndex >= journeyEntries.length - 1}
-                onClick={() => moveJourneyEntry(1)}
-                className="absolute right-0 flex h-10 w-10 items-center justify-center rounded-full bg-black/45 text-white disabled:opacity-30"
-              >
-                ›
-              </button>
-            </div>
-
-            <p className="mt-4 text-center text-[14px] text-white/80">
-              {new Date(viewingPhoto.local_date + 'T00:00:00').toLocaleDateString('en-GB', {
-                weekday: 'long', day: 'numeric', month: 'long',
-              })}
-            </p>
-
-            <div className="mt-auto pt-4">
-              <label htmlFor="diary-entry-note" className="text-[13px] font-semibold text-white">Add notes</label>
-              <textarea
-                id="diary-entry-note"
-                value={viewingPhotoNote}
-                onChange={(event) => setViewingPhotoNote(event.target.value)}
-                placeholder="How are you feeling today?"
-                rows={3}
-                className="mt-2 w-full rounded-xl border border-white/20 bg-white/10 p-3 text-[14px] text-white placeholder-white/50"
-              />
-              <button
-                type="button"
-                disabled={!!busyAction}
-                onClick={() => runBusy('saveDiaryNote', async () => {
-                  const saved = viewingPhoto.hasPhoto
-                    ? await saveProgressPhotoNote(viewingPhoto, viewingPhotoNote)
-                    : await saveNoteForDate(viewingPhoto.local_date, viewingPhotoNote)
-                  if (saved) {
-                    setViewingPhoto((entry) => entry ? { ...entry, note: viewingPhotoNote, diaryNote: viewingPhotoNote } : entry)
-                  }
-                })}
-                className={`mt-3 w-full rounded-xl px-4 py-3 text-[14px] font-bold disabled:opacity-50 ${t.btn}`}
-              >
-                {busyAction === 'saveDiaryNote' ? 'Saving…' : 'Save diary entry'}
-              </button>
-            </div>
-
-            {viewingPhoto.hasPhoto ? (
-              <button
-                disabled={busyAction === 'deletePhoto'}
-                onClick={() => runBusy('deletePhoto', () => deleteProgressPhoto(viewingPhoto))}
-                className="mt-6 text-[14px] font-semibold text-rose-400 disabled:opacity-50"
-              >
-                {busyAction === 'deletePhoto' ? 'Deleting…' : 'Delete photo'}
-              </button>
-            ) : (
-              <button
-                disabled={busyAction === 'deleteNote'}
-                onClick={() =>
-                  runBusy('deleteNote', async () => {
-                    await saveNoteForDate(viewingPhoto.local_date, '')
-                    setViewingPhoto(null)
-                  })
-                }
-                className="mt-6 text-[14px] font-semibold text-rose-400 disabled:opacity-50"
-              >
-                {busyAction === 'deleteNote' ? 'Deleting…' : 'Delete note'}
-              </button>
-            )}
-
-            {photoError && (
-              <p className="mt-3 text-center text-[13px] text-rose-400">{photoError}</p>
-            )}
-          </div>
-        )}
-
-      </div>
-    </main>
+    <SkinDiaryScreen
+      t={t}
+      progressPhotos={progressPhotos}
+      photoUrls={photoUrls}
+      skinLogs={skinLogs}
+      photoUploading={photoUploading}
+      photoError={photoError}
+      setPhotoError={setPhotoError}
+      uploadProgressPhoto={uploadProgressPhoto}
+      deleteProgressPhoto={deleteProgressPhoto}
+      saveNoteForDate={saveNoteForDate}
+      confirmAction={confirmAction}
+      onBack={() => setScreen('today')}
+    />
   )
 }
   return (

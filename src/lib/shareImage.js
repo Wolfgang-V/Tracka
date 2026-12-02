@@ -288,14 +288,17 @@ export async function generateStreakImage({ streak, routineLabel, dateLabel, pro
   for (const product of products) {
     ctx.fillStyle = p.ink
     ctx.font = '500 40px "Cormorant Garamond"'
-    ctx.fillText(product.name, cardX + 56, rowY)
+    // Leave room for the brand on the right.
+    ctx.fillText(fitText(ctx, product.name, cardW - 112 - 320), cardX + 56, rowY)
 
-    if (product.category) {
+    // Brand on the right (lets people tag it); category if there's none.
+    const tag = product.brand || product.category
+    if (tag) {
       ctx.fillStyle = p.faint
       ctx.font = '500 24px Inter'
       ctx.letterSpacing = '1.5px'
       ctx.textAlign = 'right'
-      ctx.fillText(product.category.toUpperCase(), cardX + cardW - 56, rowY)
+      ctx.fillText(fitText(ctx, tag.toUpperCase(), 300), cardX + cardW - 56, rowY)
       ctx.textAlign = 'left'
       ctx.letterSpacing = '0px'
     }
@@ -708,12 +711,13 @@ export async function generatePhotoStreakImage({ photo, streak, routineLabel, da
     ctx.fillStyle = '#FFFFFF'
     ctx.font = '500 40px "Cormorant Garamond"'
     ctx.fillText(fitText(ctx, product.name, WIDTH - x * 2 - 260), x + 44, y)
-    if (product.category) {
+    const tag = product.brand || product.category
+    if (tag) {
       ctx.textAlign = 'right'
       ctx.fillStyle = 'rgba(255,255,255,0.6)'
       ctx.font = '500 24px Inter'
       ctx.letterSpacing = '1.5px'
-      ctx.fillText(product.category.toUpperCase(), WIDTH - x, y)
+      ctx.fillText(fitText(ctx, tag.toUpperCase(), 250), WIDTH - x, y)
       ctx.letterSpacing = '0px'
       ctx.textAlign = 'left'
     }

@@ -5,11 +5,17 @@
 // takes a moment, so the Share tap has to come after it's ready.
 
 import { useEffect, useRef, useState } from 'react'
+import SelfieCamera from './SelfieCamera'
 
 export default function PhotoStreakShare({ streak, steps, routineLabel, t, notify, shareUrl }) {
   const inputRef = useRef(null)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState(null) // { blob, url }
+  const [choosing, setChoosing] = useState(false)
+  const [cameraOpen, setCameraOpen] = useState(false)
+  // In-app camera couldn't start: "Take a selfie" opens the phone's own.
+  const [cameraUnavailable, setCameraUnavailable] = useState(false)
+  const cameraInputRef = useRef(null)
 
   useEffect(() => () => result && URL.revokeObjectURL(result.url), [result])
 
@@ -23,7 +29,7 @@ export default function PhotoStreakShare({ streak, steps, routineLabel, t, notif
         streak,
         routineLabel,
         dateLabel: new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }),
-        products: steps.map((s) => ({ name: s.name, category: s.category })),
+        products: steps.map((s) => ({ name: s.name, category: s.category, brand: s.brand })),
       })
       setResult({ blob, url: URL.createObjectURL(blob) })
     } catch (err) {
@@ -67,7 +73,7 @@ export default function PhotoStreakShare({ streak, steps, routineLabel, t, notif
       <button
         type="button"
         disabled={busy}
-        onClick={() => inputRef.current?.click()}
+        onClick={() => setChoosing(true)}
         className={`mt-3 flex w-full items-center justify-center gap-2 rounded-2xl border py-4 text-[15px] font-semibold ${t.hair} disabled:opacity-60`}
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -88,6 +94,60 @@ export default function PhotoStreakShare({ streak, steps, routineLabel, t, notif
         }}
       />
 
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="user"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          e.target.value = ''
+          build(f)
+        }}
+      />
+
+      {choosing && (
+        <div className="fixed inset-0 z-50 flex items-end bg-black/50" onClick={() => setChoosing(false)}>
+          <div className={`w-full rounded-t-3xl ${t.page} p-5 pb-[max(env(safe-area-inset-bottom),20px)]`} onClick={(e) => e.stopPropagation()}>
+            <p className="text-center text-[15px] font-semibold">Add a photo</p>
+            <button
+              type="button"
+              onClick={() => {
+                setChoosing(false)
+                if (cameraUnavailable) cameraInputRef.current?.click()
+                else setCameraOpen(true)
+              }}
+              className={`mt-4 w-full rounded-2xl py-4 text-[15px] font-bold ${t.btn}`}
+            >
+              Take a selfie
+            </button>
+            <button
+              type="button"
+              onClick={() => { setChoosing(false); inputRef.current?.click() }}
+              className={`mt-2 w-full rounded-2xl border py-4 text-[15px] font-semibold ${t.hair}`}
+            >
+              Choose from library
+            </button>
+            <button type="button" onClick={() => setChoosing(false)} className={`mt-2 w-full py-3 text-[14px] font-semibold ${t.muted}`}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {cameraOpen && (
+        <SelfieCamera
+          onClose={() => setCameraOpen(false)}
+          onCapture={(file) => { setCameraOpen(false); build(file) }}
+          onUnavailable={() => {
+            setCameraOpen(false)
+            setCameraUnavailable(true)
+            notify("Couldn't open the camera here. Tap Take a selfie again to use your phone's camera.")
+          }}
+        />
+      )}
+
       {result && (
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-5 bg-black/90 px-6 py-8" onClick={() => setResult(null)}>
           <img
@@ -101,7 +161,7 @@ export default function PhotoStreakShare({ streak, steps, routineLabel, t, notif
               Share
             </button>
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => inputRef.current?.click()} className="rounded-2xl border border-white/25 py-3 text-[14px] font-semibold text-white">
+              <button type="button" onClick={() => { setResult(null); setChoosing(true) }} className="rounded-2xl border border-white/25 py-3 text-[14px] font-semibold text-white">
                 Change photo
               </button>
               <button type="button" onClick={save} className="rounded-2xl border border-white/25 py-3 text-[14px] font-semibold text-white">
