@@ -266,7 +266,7 @@ export default function TodayScreen({
           </div>
         </div>
 
-        {/* Wrapped (10 Dec – 31 Jan): first thing on Today. */}
+        {/* Wrapped (5 Dec – 31 Jan): first thing on Today. */}
         {wrappedBanner}
 
         {/* Skin tip: white melting into soft brand blue, with a faint drop

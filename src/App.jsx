@@ -614,7 +614,7 @@ setRoutineHistory(groupedRoutines)
   const [reportSharing, setReportSharing] = useState(false)
   const { stepHistory, loadStepHistory } = useStepHistory(user?.id)
   const [menuOpen, setMenuOpen] = useState(false)
-  // Wrapped (10 Dec – 31 Jan, or ?wrapped=preview once on this device).
+  // Wrapped (5 Dec – 31 Jan, or ?wrapped=preview once on this device).
   const [wrappedOn] = useState(() => { rememberWrappedPreview(); return wrappedAvailable() })
   // Challenges and leaderboards live in the shared data cache (src/data/challenges).
   const { challenges, myChallenges, challengesLoading, reloadChallenges } = useChallenges(user?.id)

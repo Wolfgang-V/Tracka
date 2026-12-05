@@ -1,12 +1,12 @@
 // Tracka+ Wrapped: when it's open, and how a year's numbers become slides.
 // Pure functions (no React, no Supabase) so they carry over to the Expo app.
 //
-// Window: 10 Dec → 31 Jan. Before 10 Dec there's too little December data;
-// after January nobody wants last year's recap. Anyone can preview early by
+// Window: 5 Dec → 31 Jan (opened early on 5 Dec 2026; originally 10 Dec).
+// After January nobody wants last year's recap. Anyone can preview early by
 // opening the app once with ?wrapped=preview (remembered on that device).
 
 export const WRAPPED_YEAR = 2026
-const OPENS = new Date(WRAPPED_YEAR, 11, 10) // 10 Dec, local time
+const OPENS = new Date(WRAPPED_YEAR, 11, 5) // 5 Dec, local time
 const CLOSES = new Date(WRAPPED_YEAR + 1, 1, 1) // until the end of 31 Jan
 
 const PREVIEW_KEY = 'trackaWrappedPreview'
