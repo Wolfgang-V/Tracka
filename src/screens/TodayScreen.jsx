@@ -429,9 +429,7 @@ export default function TodayScreen({
 
               {amFinished ? (
                 <RoutineDoneBadge t={t} label="Morning routine complete" />
-              ) : amWindow !== 'open' ? (
-                <RoutineWindowNotice t={t} text={routineWindowMessage('AM', amWindow)} />
-              ) : (
+              ) : amWindow !== 'open' ? null : (
                 <button
                   onClick={() => {
                     if (amSteps.length === 0 || amDone < amSteps.length) {
