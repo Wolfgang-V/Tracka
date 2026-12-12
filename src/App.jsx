@@ -23,6 +23,7 @@ const WrappedScreen = lazy(() => import('./screens/WrappedScreen'))
 const ChallengeSunscreenScreen = lazy(() => import('./screens/ChallengeSunscreenScreen'))
 import { WRAPPED_YEAR, wrappedAvailable, rememberWrappedPreview } from './lib/core/wrapped'
 import { deviceTimezone } from './lib/core/region'
+import { routineWindow, routineWindowMessage } from './lib/core/routineWindows'
 const RemindersScreen = lazy(() => import('./screens/RemindersScreen'))
 const ChallengesScreen = lazy(() => import('./screens/ChallengesScreen'))
 const SponsoredProductScreen = lazy(() => import('./screens/SponsoredProductScreen'))
@@ -234,6 +235,29 @@ const subscribeToPushNotifications = async () => {
     console.error('PUSH SETUP ERROR:', error)
     return { ok: false, reason: 'failed' }
   }
+}
+
+// The database checks routine time windows in profiles.timezone (migration
+// 20261212000000), so keep it matching the phone. Only writes when it
+// changed; a failure just means the server doesn't enforce for this user.
+const syncProfileTimezone = async (userId) => {
+  const tz = deviceTimezone()
+  if (!userId || !tz) return
+  const { error } = await supabase
+    .from('profiles')
+    .update({ timezone: tz })
+    .eq('id', userId)
+    .or(`timezone.is.null,timezone.neq.${tz}`)
+  if (error) console.error('TIMEZONE SYNC ERROR:', error)
+}
+
+// Friendly text for the database refusing a tick outside its time window.
+const routineWindowError = (error) => {
+  const msg = error?.message || ''
+  if (msg.includes('ROUTINE_WINDOW_CLOSED')) return routineWindowMessage('AM', 'closed')
+  if (msg.includes('ROUTINE_WINDOW_NOT_YET')) return routineWindowMessage('PM', 'notYet')
+  if (msg.includes('ROUTINE_WINDOW_WRONG_DAY')) return 'That day has ended. Refresh to see today’s routine.'
+  return null
 }
 
 function App() {
@@ -737,6 +761,7 @@ setRoutineHistory(groupedRoutines)
         setUser(user)
         redeemPendingInvite()
         claimReferralWhenReady()
+        syncProfileTimezone(user.id)
 
         const isRecovery = recoveryActiveRef.current || isRecoveryFlow()
 
@@ -1226,6 +1251,10 @@ const finishRoutine = async (slot) => {
   const today = localDateString()
   // Once a routine is complete for the day it stays complete.
   if (isRoutineFinished(slot, today)) return
+  if (routineWindow(slot) !== 'open') {
+    notify(routineWindowMessage(slot, routineWindow(slot)))
+    return
+  }
 
   const { error } = await supabase
     .from('routine_completions')
@@ -1236,7 +1265,7 @@ const finishRoutine = async (slot) => {
 
   if (error) {
     console.error('FINISH ROUTINE ERROR:', error)
-    notify('That didn\'t save. Check your connection and try again.')
+    notify(routineWindowError(error) || 'That didn\'t save. Check your connection and try again.')
     return
   }
 
@@ -1419,6 +1448,15 @@ const shareSkinReport = async () => {
   }
 }
   const toggleStepCompletion = async (stepId) => {
+  // Morning locks at 2pm, night opens at 5pm (routineWindows.js). Today
+  // already disables the buttons; this catches a tap right on the minute.
+  const slot = todayAmSteps.some((s) => s.id === stepId) ? 'AM'
+    : todayPmSteps.some((s) => s.id === stepId) ? 'PM' : null
+  if (slot && routineWindow(slot) !== 'open') {
+    notify(routineWindowMessage(slot, routineWindow(slot)))
+    return
+  }
+
   // Read fresh from the cache: App no longer re-renders on ticks, so a
   // value captured at its last render could be out of date.
   const alreadyCompleted = getCompletedSteps(user?.id).includes(stepId)
@@ -1466,7 +1504,7 @@ const shareSkinReport = async () => {
 
   if (error) {
     console.error(error)
-    notify('Could not complete this step.')
+    notify(routineWindowError(error) || 'Could not complete this step.')
     return
   }
 

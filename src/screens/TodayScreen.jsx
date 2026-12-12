@@ -3,11 +3,13 @@
 // still gets shared state and helpers from App as props for now, and will
 // take over its own data hooks as the other screens move out too.
 
+import { useEffect, useState } from 'react'
 import AdBanner from '../ads/AdBanner'
 import { checkRoutineConflicts } from '../lib/core/ingredientGuide'
 import { PREGNANCY_NOTE } from '../lib/core/planNight'
 import { supabase } from '../lib/supabase'
 import { useCompletedSteps } from '../data/routine'
+import { routineWindow, routineWindowMessage } from '../lib/core/routineWindows'
 
 export default function TodayScreen({
   challengeCard,
@@ -53,6 +55,16 @@ export default function TodayScreen({
 }) {
   // Today owns its ticks: tapping a step re-renders this screen only.
   const { completedSteps } = useCompletedSteps(userId)
+
+  // Morning locks at 2pm, night opens at 5pm (routineWindows.js). Re-checked
+  // every 30s so a screen left open flips over without a reload.
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 30000)
+    return () => clearInterval(id)
+  }, [])
+  const amWindow = routineWindow('AM', now)
+  const pmWindow = routineWindow('PM', now)
   const amSteps = amPlan.steps
 
   const pmSteps = nightPlan.steps
@@ -95,7 +107,8 @@ export default function TodayScreen({
     )
   }
 
-  // `locked`: the routine is complete for today, so its ticks stay as they are.
+  // `locked`: the routine is complete for today, or outside its time window,
+  // so its ticks stay as they are.
   const renderSteps = (steps, palette, locked = false) => (
     <div className="flex flex-col gap-3">
       {steps.map((step, index) => {
@@ -386,7 +399,7 @@ export default function TodayScreen({
               </div>
             ) : (
               <>
-                {renderSteps(amSteps, t, amFinished)}
+                {renderSteps(amSteps, t, amFinished || amWindow !== 'open')}
                 {renderExpiredNotice(amPlan)}
               </>
             )}
@@ -416,6 +429,8 @@ export default function TodayScreen({
 
               {amFinished ? (
                 <RoutineDoneBadge t={t} label="Morning routine complete" />
+              ) : amWindow !== 'open' ? (
+                <RoutineWindowNotice t={t} text={routineWindowMessage('AM', amWindow)} />
               ) : (
                 <button
                   onClick={() => {
@@ -485,7 +500,7 @@ export default function TodayScreen({
               </div>
             ) : (
               <>
-                {renderSteps(pmSteps, t, pmFinished)}
+                {renderSteps(pmSteps, t, pmFinished || pmWindow !== 'open')}
                 {renderExpiredNotice(nightPlan)}
               </>
             )}
@@ -515,6 +530,8 @@ export default function TodayScreen({
 
               {pmFinished ? (
                 <RoutineDoneBadge t={t} label="Night routine complete" />
+              ) : pmWindow !== 'open' ? (
+                <RoutineWindowNotice t={t} text={routineWindowMessage('PM', pmWindow)} />
               ) : (
                 <button
                   onClick={() => {
@@ -618,6 +635,22 @@ export default function TodayScreen({
 
 // Shown in place of the "Complete … routine" button once it's done for the
 // day: a routine can only be completed once a day.
+function RoutineWindowNotice({ t, text }) {
+  return (
+    <div
+      role="status"
+      className={`flex w-full items-center justify-center gap-2 rounded-2xl border ${t.hair} px-4 py-[18px] text-center text-[15px] font-semibold ${t.muted}`}
+    >
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7v5l3 2" />
+      </svg>
+      {text}
+    </div>
+  )
+}
+
 function RoutineDoneBadge({ t, label }) {
   return (
     <div
