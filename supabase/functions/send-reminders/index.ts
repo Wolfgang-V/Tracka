@@ -296,6 +296,33 @@ Deno.serve(async (req) => {
     }
   }
 
+  // --- Streak saver: missed yesterday, 6pm local today is the last chance ---
+  // (streaks survive one missed day; see due_streak_saver_nudges)
+
+  const { data: streakNudges, error: streakError } = await supabase.rpc('due_streak_saver_nudges', { window_minutes: 6 })
+
+  if (streakError) {
+    diag.streakError = streakError.message
+  } else {
+    diag.streakDueCount = streakNudges?.length ?? 0
+
+    for (const row of streakNudges ?? []) {
+      const payload = {
+        title: 'Don’t lose your streak 🔥',
+        body: 'Log on to Tracka+ to tick your routine.',
+        url: '/',
+        tag: 'streak-saver',
+      }
+
+      await sendPush(row.subscription, payload, row.user_id, dryRun, result, async () => {
+        await supabase.from('streak_nudge_log').insert({
+          user_id: row.user_id,
+          local_date: row.local_date,
+        })
+      })
+    }
+  }
+
   return new Response(JSON.stringify({ ...result, diag }), {
     headers: { 'Content-Type': 'application/json' },
   })

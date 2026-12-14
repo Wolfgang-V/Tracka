@@ -1,4 +1,4 @@
-import { addDays, planNight } from './planNight.js'
+import { addDays, daysBetween, planNight } from './planNight.js'
 
 export function listScheduledRoutineSessions({ routines, history, startDate, endDate, restrictions = {} }) {
   const scheduled = []
@@ -61,12 +61,22 @@ export function calculateStreaks(completedDates, today, monthStart, monthEnd) {
   const allDates = new Set(completedDates)
   let current = 0
 
-  // Today not done *yet* doesn't break a streak — it only breaks once a
-  // whole day is missed. Counting only from today used to show 0 every
-  // morning until that day's routine was finished.
+  // Grace: missing ONE day doesn't break a streak (it just doesn't add to
+  // it); two missed days in a row do. The day after a miss, the
+  // send-reminders "don't lose your streak" push goes out
+  // (due_streak_saver_nudges, migration 20261214000000).
+  //
+  // Today not done *yet* doesn't count as missed — counting only from
+  // today used to show 0 every morning until that day's routine was done.
   let date = allDates.has(today) ? today : addDays(today, -1)
-  while (allDates.has(date)) {
-    current += 1
+  let missedInARow = 0
+  while (true) {
+    if (allDates.has(date)) {
+      current += 1
+      missedInARow = 0
+    } else if (++missedInARow > 1) {
+      break
+    }
     date = addDays(date, -1)
   }
 
@@ -74,11 +84,13 @@ export function calculateStreaks(completedDates, today, monthStart, monthEnd) {
     .filter((date) => date >= monthStart && date < monthEnd)
     .sort()
 
+  // Same grace for the month's longest streak: a one-day gap keeps the run.
   let longest = 0
   let run = 0
   let previous = null
   for (const date of monthDates) {
-    run = previous && addDays(previous, 1) === date ? run + 1 : 1
+    const gap = previous ? daysBetween(previous, date) : null
+    run = gap === 1 || gap === 2 ? run + 1 : 1
     longest = Math.max(longest, run)
     previous = date
   }
