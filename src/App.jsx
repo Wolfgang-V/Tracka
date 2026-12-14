@@ -238,7 +238,7 @@ const subscribeToPushNotifications = async () => {
 }
 
 // The database checks routine time windows in profiles.timezone (migration
-// 20261212000000), so keep it matching the phone. Only writes when it
+// 20261212062522), so keep it matching the phone. Only writes when it
 // changed; a failure just means the server doesn't enforce for this user.
 const syncProfileTimezone = async (userId) => {
   const tz = deviceTimezone()

@@ -14,7 +14,7 @@
 --     night reminders off.
 --
 -- Timezone: profiles.timezone (synced from the phone, migration
--- 20261212000000, so that one must be applied first), then the reminder
+-- 20261212062522, so that one must be applied first), then the reminder
 -- settings one, then Lagos.
 --
 -- Deploy order: either way round is safe. The send-reminders function

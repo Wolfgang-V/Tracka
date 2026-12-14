@@ -6,8 +6,8 @@
 //
 // 4am is where the app's day rolls over (localDateString in planNight.js),
 // so the night window runs to the end of the same "day".
-// The database enforces the same windows (migration 20261212000000,
-// routine_window_open()) so a changed phone clock can't get round them.
+// The database enforces the same windows (migration 20261212062522,
+// routine_window_state()) so a changed phone clock can't get round them.
 
 export const AM_CLOSES_HOUR = 14
 export const PM_OPENS_HOUR = 17

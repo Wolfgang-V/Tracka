@@ -93,7 +93,11 @@ async function sendPush(
       responseBody: typeof err?.body === 'string' ? err.body.slice(0, 300) : null,
     })
     if (err?.statusCode === 404 || err?.statusCode === 410) {
-      await supabase.from('push_subscriptions').delete().eq('user_id', userId)
+      // Only the dead endpoint: once the Expo app adds push, a user can have
+      // a phone and a browser subscription, and one stale browser endpoint
+      // mustn't take the phone's out with it.
+      await supabase.from('push_subscriptions').delete()
+        .eq('user_id', userId).eq('subscription->>endpoint', subscription?.endpoint ?? '')
     }
   }
 }
