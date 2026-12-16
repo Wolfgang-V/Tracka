@@ -9,6 +9,7 @@ import '../global.css'
 import { supabase } from '../src/supabase'
 import { queryClient } from '../../src/data/queryClient'
 import { SessionContext } from '../src/session'
+import { syncProfileTimezone } from '../../src/data/today'
 
 export default function RootLayout() {
   const [session, setSession] = useState(null)
@@ -24,6 +25,13 @@ export default function RootLayout() {
     const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => setSession(next))
     return () => sub.subscription.unsubscribe()
   }, [])
+
+  // The server checks the 2pm/5pm windows and times the streak push in the
+  // user's saved timezone, so keep it matching the phone (same as the web).
+  const userId = session?.user?.id
+  useEffect(() => {
+    if (userId) syncProfileTimezone(userId)
+  }, [userId])
 
   if (!ready) {
     return (

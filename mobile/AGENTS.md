@@ -25,7 +25,7 @@ Run lint and typecheck before declaring any task done.
 
 ## Navigation & Routing
 
-- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
+- Use **Expo Router** for all navigation. Routes live in `app/` (not `src/app/`) — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code outside `app/`: app-only code in `mobile/src/`, and anything the web app also needs (data hooks, routine rules) in the repo root `src/`, which Metro shares (see metro.config.js).
 - Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
 - Docs: https://docs.expo.dev/router/introduction.md
 

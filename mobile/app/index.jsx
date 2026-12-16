@@ -1,20 +1,27 @@
-import { useMemo } from 'react'
+import { useEffect, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
 import { Redirect } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { supabase } from '../src/supabase'
 import { useUserId } from '../src/session'
-// Shared with the web app — one copy, no duplication.
-import { useRoutines, useCompletedSteps } from '../../src/data/routine'
+// Shared with the web app — one copy of the rules, no duplication:
+// what's due today, the 2pm/5pm windows, ticking, completing, streaks.
+import { useCompletedSteps } from '../../src/data/routine'
+import { useProgressCompletions } from '../../src/data/diary'
+import {
+  useTodayPlan, toggleStep, completeRoutine, isRoutineCompleted, nightCompletionDates,
+} from '../../src/data/today'
 import { localDateString } from '../../src/lib/core/planNight'
+import { routineWindow } from '../../src/lib/core/routineWindows'
+import { calculateStreaks } from '../../src/lib/core/skinReport'
 
-function Step({ step, done, onToggle }) {
-  const product = step.user_products?.products
-  const title = product ? `${product.brand ?? ''} ${product.name ?? ''}`.trim() : step.step_name
+function Step({ step, done, locked, onToggle }) {
+  const title = [step.brand, step.name].filter(Boolean).join(' ') || 'Step'
   return (
     <Pressable
       onPress={onToggle}
+      disabled={locked}
       className="flex-row items-center gap-3 rounded-2xl bg-white px-4 py-4 mb-2"
     >
       <View
@@ -24,21 +31,19 @@ function Step({ step, done, onToggle }) {
       >
         {done ? <Text className="text-white text-xs font-bold">✓</Text> : null}
       </View>
-      <View className="flex-1">
-        <Text className={`text-[15px] ${done ? 'text-muted line-through' : 'text-navy'}`}>
-          {title || 'Step'}
-        </Text>
-        {product && step.step_name ? (
-          <Text className="text-xs text-muted mt-0.5">{step.step_name}</Text>
-        ) : null}
-      </View>
+      <Text className={`flex-1 text-[15px] ${done ? 'text-muted line-through' : 'text-navy'}`}>
+        {title}
+      </Text>
     </Pressable>
   )
 }
 
-function Slot({ label, steps, completed, onToggle }) {
+// One routine. Outside its window (morning after 2pm, night before 5pm) the
+// steps lock as they are and the complete button goes, like on the web.
+function Slot({ label, slot, steps, completed, finished, open, busy, onToggle, onComplete }) {
   if (!steps.length) return null
   const done = steps.filter((s) => completed.includes(s.id)).length
+  const locked = finished || !open
   return (
     <View className="mb-7">
       <View className="flex-row items-baseline justify-between mb-2">
@@ -50,9 +55,27 @@ function Slot({ label, steps, completed, onToggle }) {
           key={step.id}
           step={step}
           done={completed.includes(step.id)}
-          onToggle={() => onToggle(step.id, completed.includes(step.id))}
+          locked={locked}
+          onToggle={() => onToggle(step.id, slot)}
         />
       ))}
+      {finished ? (
+        <View className="mt-2 rounded-2xl bg-white py-4 items-center">
+          <Text className="text-blue font-bold text-[15px]">✓ {label} routine complete</Text>
+        </View>
+      ) : open ? (
+        <Pressable
+          onPress={() => onComplete(slot, steps)}
+          disabled={busy}
+          className={`mt-2 rounded-2xl py-4 items-center ${done < steps.length || busy ? 'bg-[#A9BEEF]' : 'bg-blue'}`}
+        >
+          {busy ? (
+            <ActivityIndicator color="#fff" />
+          ) : (
+            <Text className="text-white font-bold text-[15px]">Complete {label.toLowerCase()} routine</Text>
+          )}
+        </Pressable>
+      ) : null}
     </View>
   )
 }
@@ -60,39 +83,32 @@ function Slot({ label, steps, completed, onToggle }) {
 export default function Today() {
   const userId = useUserId()
   const insets = useSafeAreaInsets()
-  const { amSteps, pmSteps, routinesReady } = useRoutines(userId)
-  const { completedSteps, setCompletedSteps } = useCompletedSteps(userId)
-  const date = useMemo(() => localDateString(), [])
+  const { amPlan, nightPlan, amSteps, pmSteps, ready } = useTodayPlan(userId)
+  const { completedSteps } = useCompletedSteps(userId)
+  const { progressCompletions } = useProgressCompletions(userId)
+  const [message, setMessage] = useState(null)
+  const [completing, setCompleting] = useState(null)
+
+  // Re-check the 2pm/5pm windows every 30s so an open screen flips over.
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 30000)
+    return () => clearInterval(id)
+  }, [])
 
   if (!userId) return <Redirect href="/sign-in" />
 
-  // Optimistic: flip it in the cache, then write. On failure put it back.
-  async function toggle(stepId, isDone) {
-    setCompletedSteps((current) =>
-      isDone ? current.filter((id) => id !== stepId) : [...current, stepId]
-    )
-    const query = isDone
-      ? supabase
-          .from('routine_step_completions')
-          .delete()
-          .eq('user_id', userId)
-          .eq('routine_step_id', stepId)
-          .eq('local_date', date)
-      : supabase
-          .from('routine_step_completions')
-          .upsert(
-            { user_id: userId, routine_step_id: stepId, local_date: date },
-            { onConflict: 'user_id,routine_step_id,local_date' }
-          )
-    const { error } = await query
-    if (error) {
-      setCompletedSteps((current) =>
-        isDone ? [...current, stepId] : current.filter((id) => id !== stepId)
-      )
-    }
+  async function onToggle(stepId, slot) {
+    setMessage(await toggleStep(userId, stepId, slot))
   }
 
-  if (!routinesReady) {
+  async function onComplete(slot, steps) {
+    setCompleting(slot)
+    setMessage(await completeRoutine(userId, slot, steps))
+    setCompleting(null)
+  }
+
+  if (!ready) {
     return (
       <View className="flex-1 items-center justify-center bg-wash">
         <ActivityIndicator color="#2554EB" />
@@ -100,6 +116,8 @@ export default function Today() {
     )
   }
 
+  const today = localDateString(now)
+  const streak = calculateStreaks(nightCompletionDates(progressCompletions), today, '', '').current
   const nothingYet = !amSteps.length && !pmSteps.length
 
   return (
@@ -110,7 +128,18 @@ export default function Today() {
       <Text className="text-2xl font-bold text-navy mb-1">
         Tracka<Text className="text-blue">+</Text>
       </Text>
-      <Text className="text-sm text-muted mb-7">Today</Text>
+      <View className="flex-row items-baseline justify-between mb-7">
+        <Text className="text-sm text-muted">Today</Text>
+        <Text className="text-sm font-semibold text-navy">
+          🔥 {streak} {streak === 1 ? 'day' : 'days'}
+        </Text>
+      </View>
+
+      {message ? (
+        <Pressable onPress={() => setMessage(null)} className="mb-4 rounded-2xl bg-white px-4 py-3">
+          <Text className="text-[13px] text-navy">{message}</Text>
+        </Pressable>
+      ) : null}
 
       {nothingYet ? (
         <View className="rounded-2xl bg-white p-5">
@@ -121,8 +150,18 @@ export default function Today() {
         </View>
       ) : (
         <>
-          <Slot label="Morning" steps={amSteps} completed={completedSteps} onToggle={toggle} />
-          <Slot label="Night" steps={pmSteps} completed={completedSteps} onToggle={toggle} />
+          <Slot
+            label="Morning" slot="AM" steps={amPlan.steps} completed={completedSteps}
+            finished={isRoutineCompleted(progressCompletions, 'AM', today)}
+            open={routineWindow('AM', now) === 'open'} busy={completing === 'AM'}
+            onToggle={onToggle} onComplete={onComplete}
+          />
+          <Slot
+            label="Night" slot="PM" steps={nightPlan.steps} completed={completedSteps}
+            finished={isRoutineCompleted(progressCompletions, 'PM', today)}
+            open={routineWindow('PM', now) === 'open'} busy={completing === 'PM'}
+            onToggle={onToggle} onComplete={onComplete}
+          />
         </>
       )}
 
