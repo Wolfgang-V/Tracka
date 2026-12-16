@@ -1,6 +1,7 @@
 // Today's routine: what's due, ticking a step, completing a routine.
-// Shared by the web app (App.jsx) and the Expo app (mobile/app/index.jsx)
-// so the rules can't drift apart: 2pm/5pm windows, the streak only counting
+// Shared rules for the Expo app (mobile/app/index.jsx) and, once the mobile
+// branch merges, the web app (App.jsx still has its own copy until then)
+// to keep the rules in one place: 2pm/5pm windows, the streak only counting
 // a *completed* night routine, timezone sync for the server-side checks.
 //
 // Nothing here touches the DOM or window, so it runs on both.

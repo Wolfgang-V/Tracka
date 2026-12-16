@@ -23,7 +23,7 @@ const WrappedScreen = lazy(() => import('./screens/WrappedScreen'))
 const ChallengeSunscreenScreen = lazy(() => import('./screens/ChallengeSunscreenScreen'))
 import { WRAPPED_YEAR, wrappedAvailable, rememberWrappedPreview } from './lib/core/wrapped'
 import { deviceTimezone } from './lib/core/region'
-import { syncProfileTimezone, planToday, toggleStep, completeRoutine } from './data/today'
+import { routineWindow, routineWindowMessage } from './lib/core/routineWindows'
 const RemindersScreen = lazy(() => import('./screens/RemindersScreen'))
 const ChallengesScreen = lazy(() => import('./screens/ChallengesScreen'))
 const SponsoredProductScreen = lazy(() => import('./screens/SponsoredProductScreen'))
@@ -41,11 +41,11 @@ import FullscreenAd from './ads/FullscreenAd'
 import PhotoStreakShare from './share/PhotoStreakShare'
 import { fetchAds, recordAdEvent, withUtm, isAdHidden, hideAd } from './lib/ads'
 import { useProducts, useEmpties, PRODUCT_FIELDS } from './data/products'
-import { useRoutines, getCompletedSteps } from './data/routine'
+import { useRoutines, getCompletedSteps, updateCompletedSteps } from './data/routine'
 import { useChallenges, useLeaderboard, reloadLeaderboard } from './data/challenges'
 import { useProgressPhotos, useSkinLogs, useStepHistory, useProgressCompletions } from './data/diary'
 import { queryClient } from './data/queryClient'
-import { localDateString, addDays, dayOfWeek } from './lib/core/planNight'
+import { planNight, localDateString, addDays, dayOfWeek } from './lib/core/planNight'
 import { productExpiry } from './lib/core/expiry'
 import { searchBrands, searchProducts } from './lib/core/openBeautyFacts'
 import { searchNigerianProducts } from './lib/core/nigerianProducts'
@@ -235,6 +235,29 @@ const subscribeToPushNotifications = async () => {
     console.error('PUSH SETUP ERROR:', error)
     return { ok: false, reason: 'failed' }
   }
+}
+
+// The database checks routine time windows in profiles.timezone (migration
+// 20261212062522), so keep it matching the phone. Only writes when it
+// changed; a failure just means the server doesn't enforce for this user.
+const syncProfileTimezone = async (userId) => {
+  const tz = deviceTimezone()
+  if (!userId || !tz) return
+  const { error } = await supabase
+    .from('profiles')
+    .update({ timezone: tz })
+    .eq('id', userId)
+    .or(`timezone.is.null,timezone.neq.${tz}`)
+  if (error) console.error('TIMEZONE SYNC ERROR:', error)
+}
+
+// Friendly text for the database refusing a tick outside its time window.
+const routineWindowError = (error) => {
+  const msg = error?.message || ''
+  if (msg.includes('ROUTINE_WINDOW_CLOSED')) return routineWindowMessage('AM', 'closed')
+  if (msg.includes('ROUTINE_WINDOW_NOT_YET')) return routineWindowMessage('PM', 'notYet')
+  if (msg.includes('ROUTINE_WINDOW_WRONG_DAY')) return 'That day has ended. Refresh to see today’s routine.'
+  return null
 }
 
 function App() {
@@ -609,6 +632,7 @@ setRoutineHistory(groupedRoutines)
 }
   // Today's ticks: only TodayScreen subscribes (so a tick re-renders Today,
   // not the whole app). App reads the current value when it needs it.
+  const setCompletedSteps = (valueOrFn) => updateCompletedSteps(user?.id, valueOrFn)
   const [lastCompletedSlot, setLastCompletedSlot] = useState(null)
   const [shareStreakBusy, setShareStreakBusy] = useState(false)
   const [reportSharing, setReportSharing] = useState(false)
@@ -633,7 +657,7 @@ setRoutineHistory(groupedRoutines)
   const [setupGuideStatus, setSetupGuideStatus] = useState(null)
   const setupGuideShownRef = useRef(false)
   const [pushStatus, setPushStatus] = useState(null)
-  const { progressCompletions } = useProgressCompletions(user?.id)
+  const { progressCompletions, setProgressCompletions } = useProgressCompletions(user?.id)
   const [selectedProgressDate, setSelectedProgressDate] = useState(null)
   const [dayDetailSteps, setDayDetailSteps] = useState(null)
   const [dayDetailLoading, setDayDetailLoading] = useState(false)
@@ -1227,14 +1251,29 @@ const finishRoutine = async (slot) => {
   const today = localDateString()
   // Once a routine is complete for the day it stays complete.
   if (isRoutineFinished(slot, today)) return
-
-  // Shared with the Expo app (src/data/today.js): window check, every due
-  // step ticked, write, and the completions cache update.
-  const message = await completeRoutine(user.id, slot, (slot === 'AM' ? amPlan : nightPlan).steps)
-  if (message) {
-    notify(message)
+  if (routineWindow(slot) !== 'open') {
+    notify(routineWindowMessage(slot, routineWindow(slot)))
     return
   }
+
+  const { error } = await supabase
+    .from('routine_completions')
+    .upsert(
+      { user_id: user.id, completed_date: today, time_of_day: slot },
+      { onConflict: 'user_id,completed_date,time_of_day' }
+    )
+
+  if (error) {
+    console.error('FINISH ROUTINE ERROR:', error)
+    notify(routineWindowError(error) || 'That didn\'t save. Check your connection and try again.')
+    return
+  }
+
+  setProgressCompletions((current) =>
+    current.some((item) => item.completed_date === today && item.time_of_day === slot)
+      ? current
+      : [...current, { completed_date: today, time_of_day: slot, completed_at: new Date().toISOString() }]
+  )
 
   setLastCompletedSlot(slot)
   setScreen('completed')
@@ -1409,15 +1448,67 @@ const shareSkinReport = async () => {
   }
 }
   const toggleStepCompletion = async (stepId) => {
-  // Shared with the Expo app (src/data/today.js): the 2pm/5pm windows, the
-  // write, and the cache update.
+  // Morning locks at 2pm, night opens at 5pm (routineWindows.js). Today
+  // already disables the buttons; this catches a tap right on the minute.
   const slot = todayAmSteps.some((s) => s.id === stepId) ? 'AM'
     : todayPmSteps.some((s) => s.id === stepId) ? 'PM' : null
-  const message = await toggleStep(user.id, stepId, slot)
-  if (message) {
-    notify(message)
+  if (slot && routineWindow(slot) !== 'open') {
+    notify(routineWindowMessage(slot, routineWindow(slot)))
     return
   }
+
+  // Read fresh from the cache: App no longer re-renders on ticks, so a
+  // value captured at its last render could be out of date.
+  const alreadyCompleted = getCompletedSteps(user?.id).includes(stepId)
+  const today = localDateString()
+
+  if (alreadyCompleted) {
+    const { error } = await supabase
+      .from('routine_step_completions')
+      .delete()
+      .eq('routine_step_id', stepId)
+      .eq('user_id', user.id)
+      .eq('local_date', today)
+
+    if (error) {
+      console.error(error)
+      notify('Could not update this step.')
+      return
+    }
+
+    // Functional update, not `completedSteps.filter(...)` off the outer
+    // closure — ticking a second step before this one's request resolves
+    // would otherwise overwrite state with a snapshot that predates the
+    // first tap, silently reverting it back to unchecked in the UI even
+    // though its row was already saved.
+    setCompletedSteps((current) => current.filter((id) => id !== stepId))
+    syncChallengesAfterTick()
+
+    return
+  }
+
+  // local_date is sent explicitly rather than left to a DB default —
+  // a default computed in the server's timezone can disagree with
+  // localDateString()'s 4am local cutoff, which silently breaks the
+  // onConflict match below and surfaces as "Could not complete this step."
+  const { error } = await supabase
+    .from('routine_step_completions')
+    .upsert(
+      {
+        user_id: user.id,
+        routine_step_id: stepId,
+        local_date: today,
+      },
+      { onConflict: 'user_id,routine_step_id,local_date' }
+    )
+
+  if (error) {
+    console.error(error)
+    notify(routineWindowError(error) || 'Could not complete this step.')
+    return
+  }
+
+  setCompletedSteps((current) => (current.includes(stepId) ? current : [...current, stepId]))
   syncChallengesAfterTick()
 }
 
@@ -1437,16 +1528,52 @@ const todayString = localDateString()
 const tipDay = Math.floor(Date.parse(`${todayString}T00:00:00Z`) / 86400000)
 const dailySkinTip = DAILY_SKIN_TIPS[((tipDay % DAILY_SKIN_TIPS.length) + DAILY_SKIN_TIPS.length) % DAILY_SKIN_TIPS.length]
 
-// Both routines through the same day-of-week/cadence engine (shared with
-// the Expo app, src/data/today.js). AM used to list every configured step
-// unconditionally, so a product scheduled for only some days blocked
-// "finish routine" every day.
-const { amPlan, nightPlan } = planToday({
-  amSteps: todayAmSteps,
-  pmSteps: todayPmSteps,
-  history: stepHistory,
-  restrictions,
+const nightPlan = planNight({
   today: todayString,
+  steps: todayPmSteps.map((step) => ({
+    id: step.id,
+    name: step.user_products?.products?.name || step.step_name,
+    brand: step.user_products?.products?.brand,
+    category: step.user_products?.products?.category,
+    ingredients: step.user_products?.products?.ingredients,
+    frequency: step.frequency,
+    daysOfWeek: step.days_of_week,
+    step_order: step.step_order,
+    opened_date: step.user_products?.opened_date ?? null,
+    pao_months: step.user_products?.pao_months ?? null,
+    userProduct: step.user_products ?? null,
+    expiry_date: step.user_products?.expiry_date ?? null,
+    marked_expired_at: step.user_products?.marked_expired_at ?? null,
+  })),
+  history: stepHistory.filter((entry) => entry.local_date < todayString),
+  restrictions,
+})
+
+// AM gets the same day-of-week/cadence engine as PM — it used to just list
+// every configured step unconditionally, which is why a product scheduled
+// for only some days still showed up (and blocked "finish routine") every
+// day. Actives conflict rules don't apply in the morning, so active is
+// forced to 'none' rather than left to detectActive.
+const amPlan = planNight({
+  today: todayString,
+  steps: todayAmSteps.map((step) => ({
+    id: step.id,
+    name: step.user_products?.products?.name || step.step_name,
+    brand: step.user_products?.products?.brand,
+    category: step.user_products?.products?.category,
+    ingredients: step.user_products?.products?.ingredients,
+    active: 'none',
+    frequency: step.frequency,
+    daysOfWeek: step.days_of_week,
+    step_order: step.step_order,
+    opened_date: step.user_products?.opened_date ?? null,
+    pao_months: step.user_products?.pao_months ?? null,
+    userProduct: step.user_products ?? null,
+    expiry_date: step.user_products?.expiry_date ?? null,
+    marked_expired_at: step.user_products?.marked_expired_at ?? null,
+  })),
+  history: stepHistory.filter((entry) => entry.local_date < todayString),
+  restrictions,
 })
 
 const isNight = themeMode === 'dark'

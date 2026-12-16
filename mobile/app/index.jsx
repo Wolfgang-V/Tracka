@@ -22,7 +22,7 @@ function Step({ step, done, locked, onToggle }) {
     <Pressable
       onPress={onToggle}
       disabled={locked}
-      className="flex-row items-center gap-3 rounded-2xl bg-white px-4 py-4 mb-2"
+      className={`flex-row items-center gap-3 rounded-2xl bg-white px-4 py-4 mb-2 ${locked && !done ? 'opacity-50' : ''}`}
     >
       <View
         className={`h-6 w-6 items-center justify-center rounded-full border-2 ${
