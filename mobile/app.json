@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "Tracka+",
+    "slug": "tracka-plus",
+    "scheme": "trackaplus",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "icon": "./assets/icon.png",
+    "splash": { "backgroundColor": "#F5F8FC" },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "app.trackaplus.mobile"
+    },
+    "android": {
+      "package": "app.trackaplus.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#F5F8FC",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "plugins": ["expo-router"],
+    "experiments": { "typedRoutes": false }
+  }
+}

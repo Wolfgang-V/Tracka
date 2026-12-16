@@ -1,0 +1,12 @@
+node_modules/
+.expo/
+dist/
+web-build/
+
+# never commit real keys
+.env
+.env.local
+.env*.local
+
+*.log
+.DS_Store
